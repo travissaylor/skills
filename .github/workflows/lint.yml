@@ -5,6 +5,33 @@ on:
   pull_request:
 
 jobs:
+  # Asks the agents themselves. Each CLI loads every skill from a throwaway
+  # project, with no login and no model call. Versions are pinned so an agent
+  # release cannot turn this job red on its own. Raise them on purpose.
+  # Antigravity has no way to list skills without a model call, so the linter's
+  # SK3xx checks and the specification check stand in for it.
+  agent-loaders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install the Claude Code and Codex CLIs
+        run: npm install --global @anthropic-ai/claude-code@2.1.347 @openai/codex@0.177.4
+
+      - name: Load every skill in Claude Code and Codex
+        run: python3 tools/check_agents.py --require claude,codex
+
   handoff-macos:
     runs-on: macos-latest
     steps:
@@ -22,6 +49,11 @@ jobs:
         run: |
           /bin/bash --version
           python3 tools/test_handoff.py
+
+      - name: Test the skill installer with the system Bash
+        env:
+          SKILLS_TEST_BASH: /bin/bash
+        run: python3 tools/test_install_skills.py
 
   lint:
     runs-on: ubuntu-latest
@@ -43,16 +75,14 @@ jobs:
       - name: Run the skill linter against the baseline
         run: python3 tools/lint_skills.py --baseline tools/lint_baseline.json
 
-      # The linter checks our own prose and structure rules only. It cannot see
-      # upstream schema drift in the official skill format, so this step asks
-      # the claude CLI itself. Skipped, not failed, when the binary is absent.
-      - name: Validate against the upstream skill schema
+      # The linter parses frontmatter by hand. This step runs the reference
+      # library of the Agent Skills specification, which Claude Code, Codex,
+      # and Antigravity all load, with its strict YAML parser. The version is
+      # pinned so a new release cannot turn this job red on its own.
+      - name: Validate against the Agent Skills specification
         run: |
-          if command -v claude >/dev/null 2>&1; then
-            claude plugin validate . --strict
-          else
-            echo "claude binary not found, skipping upstream schema validation"
-          fi
+          python3 -m pip install --quiet skills-ref==0.1.1
+          python3 tools/validate_spec.py --require
 
       # No baseline here on purpose: this keeps the full backlog visible in the
       # job summary instead of letting the baseline hide it forever.

@@ -102,10 +102,12 @@ def lint_tree(root, check_installed=False):
     """Findings for one tree, matching what the CLI reports."""
     core = load("core")
     prose = load("checks_prose")
+    portability = load("checks_portability")
     root = Path(root).resolve()
     skills = core.discover_skills(root)
     md_paths = core.repo_markdown(root)
     findings = run_structure(skills, root, check_installed=check_installed)
+    findings += list(portability.run(skills, root))
     findings += list(prose.run(md_paths, root, {s.name for s in skills}))
     text_by_path = {
         path.resolve().relative_to(root).as_posix(): path.read_text(encoding="utf-8")
@@ -273,8 +275,8 @@ class SeededDefectTest(unittest.TestCase):
         self.check("sk207", "SK207", lines={8})
 
     def test_sk207_skips_own_skill_name_as_identifier(self):
-        # name:, /showcase, and **showcase** are identifiers. Line 10 is prose.
-        self.check("fp_skill_names", "SK207", lines={10})
+        # name:, /showcase, and **showcase** are identifiers. Line 12 is prose.
+        self.check("fp_skill_names", "SK207", lines={12})
 
     def test_sk208_decorative_emoji(self):
         self.check("sk208", "SK208", lines={8})
@@ -290,6 +292,37 @@ class SeededDefectTest(unittest.TestCase):
 
     def test_sk212_abstract_metaphor_noun(self):
         self.check("sk212", "SK212", lines={8})
+
+    def test_sk301_syntax_only_one_agent_expands(self):
+        self.check("sk301", "SK301", lines={9, 11})
+
+    def test_sk302_agent_tool_without_its_agent(self):
+        findings = self.check("sk302", "SK302", lines={8, 10, 12, 14})
+        kinds = sorted(f.message.split(" on a line")[0] for f in findings)
+        self.assertEqual(
+            kinds,
+            [
+                "Claude Code instruction file CLAUDE.md",
+                "Claude Code invocation syntax /sk302-skill",
+                "Claude Code model tier sonnet",
+                "Claude Code tool Agent tool",
+            ],
+        )
+
+    def test_sk303_manual_only_in_one_agent(self):
+        self.check("sk303", "SK303", lines={4})
+
+    def test_sk304_frontmatter_strict_yaml_rejects(self):
+        self.check("sk304", "SK304", lines={3})
+
+    def test_sk305_body_over_smallest_preload_limit(self):
+        self.check("sk305", "SK305")
+
+    def test_sk306_compatibility_over_spec_limit(self):
+        self.check("sk306", "SK306", lines={4})
+
+    def test_sk307_portability_switched_off_without_naming_an_agent(self):
+        self.check("sk307", "SK307")
 
     def test_sk213_fancy_word(self):
         self.check("sk213", "SK213", lines={8})
@@ -334,6 +367,14 @@ class FalsePositiveTest(unittest.TestCase):
 
     def test_fenced_and_quoted_text_triggers_nothing(self):
         self.silent("fp_fenced")
+
+    def test_agent_tools_on_lines_that_name_the_agent_are_portable(self):
+        # A table row per agent, a policy file that matches the frontmatter,
+        # and agent syntax quoted inside a fenced block.
+        self.silent("fp_portable", "SK302")
+
+    def test_a_declared_single_agent_skill_may_switch_the_checks_off(self):
+        self.silent("fp_declared_agent", "SK307")
 
 
 # --- Real repo corpus ---------------------------------------------------------
@@ -434,11 +475,15 @@ class RepoCorpusTest(unittest.TestCase):
         )
 
     @unittest.skipUnless(
-        (Path.home() / ".claude" / "skills").is_dir(),
-        "SK106 checks this machine's ~/.claude/skills, which CI does not have",
+        all(
+            (Path.home() / rel).is_dir()
+            for rel in importlib.import_module("skill_lint.core").AGENT_SKILL_DIRS
+        ),
+        "SK106 checks every agent's skills directory on this machine. CI has none, "
+        "and a machine missing one needs make install",
     )
     def test_sk106_fires_on_no_skill(self):
-        """Every skill here is symlinked into ~/.claude/skills, so it is dogfooded."""
+        """Every skill here is linked into every agent's skills directory."""
         core = load("core")
         skills = core.discover_skills(REPO)
         self.assertTrue(skills, "found no skills, so SK106 had nothing to check")
@@ -447,7 +492,7 @@ class RepoCorpusTest(unittest.TestCase):
             {f.path.split("/")[0] for f in findings if f.code == "SK106"}
         )
         self.assertEqual(
-            flagged, [], "these skills are not installed under ~/.claude/skills"
+            flagged, [], "these skills are missing from an agent's skills directory"
         )
 
     def test_repo_run_exits_zero(self):
@@ -459,6 +504,130 @@ class RepoCorpusTest(unittest.TestCase):
             % (result.stdout + result.stderr),
         )
         self.assertIn("across", result.stdout, "missing the summary line")
+
+
+# --- Portability ----------------------------------------------------------------
+
+
+class PortabilityTest(unittest.TestCase):
+    """Rules that keep one SKILL.md working in Claude Code, Codex, and Antigravity."""
+
+    def skill_tree(self, frontmatter, body="# Fixture\n\nNothing to see here.\n", policy=None):
+        temp = tempfile.TemporaryDirectory(prefix="portability-test-")
+        self.addCleanup(temp.cleanup)
+        skill = Path(temp.name) / "temp-skill"
+        skill.mkdir()
+        (skill / "SKILL.md").write_text(
+            "---\nname: temp-skill\n%s\n---\n\n%s" % (frontmatter, body), encoding="utf-8"
+        )
+        if policy is not None:
+            (skill / "agents").mkdir()
+            (skill / "agents" / "openai.yaml").write_text(policy, encoding="utf-8")
+        return Path(temp.name)
+
+    DESCRIPTION = "description: A temporary skill that exists only for one portability test."
+
+    def test_strict_yaml_problems(self):
+        portability = load("checks_portability")
+        accepted = (
+            "A plain sentence with no trap in it.",
+            '"Quoted: colons and # marks are fine inside quotes."',
+            "'Single quoted, with a doubled '' quote inside.'",
+            "[a, b]",
+            "true",
+            "Use 9:30 or a/b ratios freely, and a URL like https://example.com too.",
+        )
+        rejected = (
+            "A trap: the colon and space.",
+            "Ends with a colon:",
+            "Has a # comment marker after a space.",
+            "*starts with an indicator",
+            "@starts with a reserved one",
+            '"opens a quote that never closes',
+            '"holds an "unescaped" quote"',
+            "'holds a lone ' quote'",
+            "- starts like a list item",
+        )
+        for value in accepted:
+            with self.subTest(accepted=value):
+                self.assertIsNone(portability._yaml_problem(value))
+        for value in rejected:
+            with self.subTest(rejected=value):
+                self.assertTrue(portability._yaml_problem(value))
+
+    def test_policy_file_without_the_frontmatter_key_is_also_a_mismatch(self):
+        root = self.skill_tree(self.DESCRIPTION, policy="policy:\n  allow_implicit_invocation: false\n")
+        findings = lint_tree(root)
+        self.assertEqual(codes_of(findings), {"SK303"}, sorted(str(f) for f in findings))
+        self.assertIn("Claude Code still invokes", findings[0].message)
+
+    def test_policy_file_that_allows_implicit_use_changes_nothing(self):
+        root = self.skill_tree(self.DESCRIPTION, policy="policy:\n  allow_implicit_invocation: true\n")
+        self.assertEqual(lint_tree(root), [])
+
+    def test_matching_policy_in_both_agents_is_silent(self):
+        root = self.skill_tree(
+            self.DESCRIPTION + "\ndisable-model-invocation: true",
+            policy="# manual only\npolicy:\n  allow_implicit_invocation: false  # same as the frontmatter\n",
+        )
+        self.assertEqual(lint_tree(root), [])
+
+    def test_agent_token_must_name_its_own_agent(self):
+        """Naming a different agent on the line does not excuse the token."""
+        root = self.skill_tree(
+            self.DESCRIPTION,
+            body="# Fixture\n\nIn Codex, call `invoke_subagent` once per unit.\n",
+        )
+        findings = lint_tree(root)
+        self.assertEqual(codes_of(findings), {"SK302"}, sorted(str(f) for f in findings))
+        self.assertIn("Antigravity tool invoke_subagent", findings[0].message)
+
+    def test_skill_paths_are_not_invocation_syntax(self):
+        root = self.skill_tree(
+            self.DESCRIPTION,
+            body="# Fixture\n\nThe script sits at ~/.agents/skills/temp-skill/run.sh, next to ../temp-skill/notes.\n",
+        )
+        self.assertEqual(lint_tree(root), [])
+
+    def test_every_manual_only_skill_here_is_manual_in_codex_too(self):
+        """The corpus side of SK303, asserted directly so the check cannot go quiet."""
+        core = load("core")
+        manual = [
+            skill
+            for skill in core.discover_skills(REPO)
+            if str(skill.frontmatter.get("disable-model-invocation", "")).lower() == "true"
+        ]
+        self.assertTrue(manual, "no manual-only skill left, so this test proves nothing")
+        for skill in manual:
+            policy = skill.dir / "agents" / "openai.yaml"
+            self.assertTrue(policy.is_file(), "%s has no agents/openai.yaml" % skill.name)
+            self.assertIn("allow_implicit_invocation: false", policy.read_text(encoding="utf-8"))
+
+    def test_installer_targets_match_the_linter(self):
+        """tools/install_skills.sh and SK106 must look in the same directories."""
+        core = load("core")
+        script = (TOOLS / "install_skills.sh").read_text(encoding="utf-8")
+        line = next(l for l in script.splitlines() if l.startswith("TARGETS="))
+        targets = tuple(
+            token.replace("$HOME/", "")
+            for token in line.split(":-", 1)[1].rstrip('}"').split()
+        )
+        self.assertEqual(targets, core.AGENT_SKILL_DIRS)
+
+    def test_pre_portability_corpus_would_have_failed(self):
+        """The patterns this repo used to hold must stay caught."""
+        root = self.skill_tree(
+            self.DESCRIPTION,
+            body=(
+                "# Fixture\n\n"
+                "Send every `Agent` call in one message: `model: sonnet`, `subagent_type: general-purpose`.\n\n"
+                "If you need a machine condition, use `Monitor` with a timeout.\n\n"
+                "Publish private by default with the `Artifact` tool.\n"
+            ),
+        )
+        findings = lint_tree(root)
+        self.assertEqual(codes_of(findings), {"SK302"})
+        self.assertEqual(lines_of(findings, "SK302"), {8, 10, 12})
 
 
 # --- Zero-match guard ---------------------------------------------------------

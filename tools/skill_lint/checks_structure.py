@@ -1,6 +1,7 @@
 """Structural checks: SK001 to SK011 errors, SK101 to SK106 warnings.
 
-Prose and vocabulary rules (SK2xx) live in checks_prose.py.
+Prose and vocabulary rules (SK2xx) live in checks_prose.py. Rules about working
+in every agent (SK3xx) live in checks_portability.py.
 """
 
 from __future__ import annotations
@@ -14,6 +15,10 @@ from pathlib import Path
 from . import core
 from .core import Finding
 
+# The Agent Skills specification fields, the two Claude Code extension keys this
+# repo uses (disable-model-invocation, argument-hint), and this repo's own keys.
+# Other agents ignore keys they do not know. tools/validate_spec.py holds the
+# extension keys to the same list.
 KNOWN_FM_KEYS = {
     "name",
     "description",
@@ -21,6 +26,7 @@ KNOWN_FM_KEYS = {
     "argument-hint",
     "allowed-tools",
     "license",
+    "compatibility",
     "metadata",
     "version",
     "routes-to",
@@ -106,6 +112,9 @@ _ROUTE_VERB_RE = re.compile(
     re.IGNORECASE,
 )
 _SKILL_WORD_RE = re.compile(r"\bskills?\b", re.IGNORECASE)
+
+# Files an agent reads from a fixed path inside the skill directory.
+_AGENT_METADATA_FILES = {"agents/openai.yaml"}
 
 _QUOTED_RE = re.compile(r"[\"']([^\"']{4,80})[\"']")
 _USE_TRIGGER_RE = re.compile(r"\bUse\s+(?:for|when|if)\b", re.IGNORECASE)
@@ -629,6 +638,8 @@ def _bundled_checks(skill, root: Path) -> list:
             relative = bundled.name
         if relative in skill.body or bundled.name in skill.body:
             continue
+        if relative in _AGENT_METADATA_FILES:
+            continue  # an agent loads it by convention, so the body need not name it
         out.append(
             Finding(
                 "SK104",
@@ -642,9 +653,17 @@ def _bundled_checks(skill, root: Path) -> list:
 
 
 def _installed_checks(skill, root: Path) -> list:
-    """SK106: opt-in, local only. lexists keeps a dangling symlink counting as installed."""
-    target = os.path.join(os.path.expanduser("~/.claude/skills"), skill.name)
-    if os.path.lexists(target):
+    """SK106: opt-in, local only. lexists keeps a dangling symlink counting as installed.
+
+    Every agent has its own skills directory, so a skill linked into one of them
+    is still missing from the others.
+    """
+    missing = [
+        "~/" + rel
+        for rel in core.AGENT_SKILL_DIRS
+        if not os.path.lexists(os.path.join(os.path.expanduser("~"), *rel.split("/"), skill.name))
+    ]
+    if not missing:
         return []
     return [
         Finding(
@@ -652,6 +671,7 @@ def _installed_checks(skill, root: Path) -> list:
             "warning",
             _rel(skill.skill_md, root),
             skill.fm_lines.get("name", 1),
-            f"no entry at ~/.claude/skills/{skill.name}, so the skill is never dogfooded",
+            f"no entry for {skill.name} in {', '.join(missing)}, "
+            "so an agent never loads the skill. Run make install",
         )
     ]

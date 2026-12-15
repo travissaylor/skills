@@ -1,6 +1,7 @@
 """Command line front end for the skill linter.
 
-Orchestrates core, checks_structure.run, and checks_prose.run, then formats
+Orchestrates core, checks_structure.run, checks_portability.run, and
+checks_prose.run, then formats
 results, applies the baseline, and picks the exit code. Owns no checks.
 """
 
@@ -59,7 +60,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--check-installed",
         action="store_true",
-        help="Also emit SK106 for a skill missing a symlink in the local skills directory.",
+        help="Also emit SK106 for a skill missing from any agent's local skills directory.",
     )
     parser.add_argument(
         "--only",
@@ -188,7 +189,7 @@ def _text_by_path(md_paths, root: Path) -> dict:
 
 
 def _run(args) -> int:
-    from . import core, checks_prose, checks_structure
+    from . import core, checks_portability, checks_prose, checks_structure
 
     root = Path(args.path).resolve() if args.path else _default_root()
 
@@ -201,6 +202,7 @@ def _run(args) -> int:
             skills, root, max_words=args.max_words, check_installed=args.check_installed
         )
     )
+    findings.extend(checks_portability.run(skills, root))
     findings.extend(checks_prose.run(md_paths, root, {s.name for s in skills}))
 
     findings = core.apply_suppressions(findings, _text_by_path(md_paths, root))
