@@ -22,6 +22,8 @@ REPORT = {
     "notes": "",
 }
 
+BACKENDS = ("claude", "codex", "agy")
+
 FAKE_BACKEND = r'''
 import json
 import os
@@ -46,6 +48,18 @@ if Path(sys.argv[0]).name == "codex":
             "multiple": "{}\n{}",
         }.get(mode, json.dumps(report)))
     print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10}}))
+elif Path(sys.argv[0]).name == "claude":
+    # The brief arrives on stdin, so keep it where the test can read it.
+    Path(os.environ["FAKE_CALL"] + ".stdin").write_text(sys.stdin.read())
+    if mode == "malformed":
+        print('{"is_error":false,"structured_output":{}} trailing')
+    elif mode != "empty":
+        payload = {"type": "result", "is_error": False, "session_id": "thread-123", "usage": {"input_tokens": 10}}
+        if mode == "failed":
+            payload.update(is_error=True, result="authentication failed\n" + "detail " * 100)
+        elif mode != "missing":
+            payload["structured_output"] = [] if mode == "array" else report
+        print(json.dumps(payload))
 else:
     if mode == "malformed":
         print('{"status":"SUCCESS","structured_output":{}} trailing')
@@ -76,7 +90,7 @@ class RunUnitTests(unittest.TestCase):
         self.run_dir.mkdir()
         (self.run_dir / "test-unit.brief.md").write_text("Perform the isolated test task.")
         self.call = self.root / "called.json"
-        for backend in ("codex", "agy"):
+        for backend in BACKENDS:
             self.executable(backend, FAKE_BACKEND)
         # Shorten only the helper's polling interval. Production sleeps stay unchanged.
         self.executable("sleep", "import time\ntime.sleep(0.01)\n")
@@ -152,7 +166,7 @@ class RunUnitTests(unittest.TestCase):
                 self.assertFalse((self.root / "absent").exists())
 
     def test_success_names_artifacts_and_preserves_metadata(self):
-        for backend in ("codex", "agy"):
+        for backend in BACKENDS:
             with self.subTest(backend=backend):
                 result = self.invoke(self.args(backend))
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -171,11 +185,11 @@ class RunUnitTests(unittest.TestCase):
                 self.assertIsNone(meta["error"])
 
     def test_failures_explain_next_inspection(self):
-        for backend in ("codex", "agy"):
+        for backend in BACKENDS:
             modes = ("missing", "empty", "malformed", "array", "nonzero", "failed")
             if backend == "codex":
                 modes += ("multiple",)
-            else:
+            elif backend == "agy":
                 modes += ("quoted-status",)
             for mode in modes:
                 with self.subTest(backend=backend, mode=mode):
@@ -199,7 +213,7 @@ class RunUnitTests(unittest.TestCase):
                         self.assertGreater(len(meta["error"]["message"]), 240)
 
     def test_resume_and_model_flags_reach_each_backend(self):
-        for backend in ("codex", "agy"):
+        for backend in BACKENDS:
             with self.subTest(backend=backend):
                 result = self.invoke(self.args(backend) + ["--resume", "prior-thread", "--model", "chosen-model", "--max", "120", "--stall", "30"])
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -210,6 +224,19 @@ class RunUnitTests(unittest.TestCase):
                     self.assertEqual(args[:3], ["exec", "resume", "prior-thread"])
                     self.assertIn('sandbox_mode="workspace-write"', args)
                     self.assertIn("--output-schema", args)
+                elif backend == "claude":
+                    self.assertEqual(args[args.index("--resume") + 1], "prior-thread")
+                    self.assertEqual(args[args.index("--model") + 1], "chosen-model")
+                    self.assertEqual(args[args.index("--permission-mode") + 1], "acceptEdits")
+                    # Scoped checks need the shell, and git stays with the orchestrator.
+                    self.assertEqual(args[args.index("--allowedTools") + 1], "Bash")
+                    self.assertEqual(args[args.index("--disallowedTools") + 1], "Bash(git *)")
+                    # The CLI rejects a schema that still carries its "$schema" key.
+                    schema = json.loads(args[args.index("--json-schema") + 1])
+                    self.assertNotIn("$schema", schema)
+                    self.assertEqual(schema["required"][0], "status")
+                    brief = Path(str(self.call) + ".stdin").read_text()
+                    self.assertEqual(brief, "Perform the isolated test task.")
                 else:
                     self.assertIn("--conversation", args)
                     self.assertIn("--json-schema", args)

@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# run-unit.sh: launch one external executor (codex or agy) for one conductor
+# run-unit.sh: launch one external executor (claude, codex, or agy) for one conductor
 # unit, normalize its output, and enforce timeouts. The orchestrator launches
 # this in the background, one call per unit, and reads the files it writes.
 #
 # Usage:
-#   run-unit.sh --backend codex|agy --unit <id> --run-dir <dir> --repo <path>
-#               [--model <name>] [--resume <thread-or-conversation-id>]
+#   run-unit.sh --backend claude|codex|agy --unit <id> --run-dir <dir> --repo <path>
+#               [--model <name>] [--resume <thread-conversation-or-session-id>]
 #               [--stall <secs>] [--max <secs>]
 #
 # Reads:   <run-dir>/<unit>.brief.md
 # Writes:  <run-dir>/<unit>.result.json   report matching result.schema.json
 #          <run-dir>/<unit>.meta.json     backend, outcome, thread id, usage, seconds
 #          <run-dir>/<unit>.events.jsonl  codex event stream
-#          <run-dir>/<unit>.raw.json      agy response envelope
+#          <run-dir>/<unit>.raw.json      agy or claude response envelope
 #          <run-dir>/<unit>.stderr
 # Exit:    0 completed with a JSON object report, 1 execution failure, 2 usage error.
 set -u
 
 usage() {
   cat <<'EOF'
-Usage: run-unit.sh --backend codex|agy --unit <id> --run-dir <dir> --repo <path>
-                   [--model <name>] [--resume <thread-or-conversation-id>]
+Usage: run-unit.sh --backend claude|codex|agy --unit <id> --run-dir <dir> --repo <path>
+                   [--model <name>] [--resume <thread-conversation-or-session-id>]
                    [--stall <secs>] [--max <secs>]
 
 Reads <run-dir>/<unit>.brief.md. Writes result.json, meta.json, and stderr
@@ -39,7 +39,7 @@ usage_error() {
 
 BACKEND="" UNIT="" RUN_DIR="" REPO="" MODEL="" RESUME=""
 STALL=600   # codex only: kill when no new event for this long
-MAX=3600    # both: wall-clock ceiling
+MAX=3600    # every backend: wall-clock ceiling
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -64,7 +64,7 @@ done
 for v in BACKEND UNIT RUN_DIR REPO; do
   [ -n "${!v}" ] || usage_error "missing --$(printf '%s' "$v" | tr 'A-Z_' 'a-z-')"
 done
-case "$BACKEND" in codex|agy) ;; *) usage_error "--backend must be codex or agy" ;; esac
+case "$BACKEND" in claude|codex|agy) ;; *) usage_error "--backend must be claude, codex, or agy" ;; esac
 for v in STALL MAX; do
   value="${!v}"
   [[ "$value" =~ ^[1-9][0-9]*$ ]] && [ "${#value}" -le 10 ] && [ "$value" -le 2147483617 ] ||
@@ -93,6 +93,21 @@ mtime() {
   else
     echo 0
   fi
+}
+
+# For a backend whose output arrives only when the run ends: wait for $PID until
+# the wall-clock ceiling plus a grace period, then kill it. Sets OUTCOME and EXIT.
+wait_for_ceiling() {
+  local grace="$1"
+  while kill -0 "$PID" 2>/dev/null; do
+    sleep 5
+    if [ $(( $(date +%s) - START )) -gt $((MAX + grace)) ]; then OUTCOME="timeout"; break; fi
+  done
+  if [ "$OUTCOME" != "completed" ]; then
+    pkill -TERM -P "$PID" 2>/dev/null; kill -TERM "$PID" 2>/dev/null; sleep 2
+    pkill -KILL -P "$PID" 2>/dev/null; kill -KILL "$PID" 2>/dev/null
+  fi
+  wait "$PID" 2>/dev/null; EXIT=$?
 }
 
 START=$(date +%s)
@@ -132,6 +147,34 @@ if [ "$BACKEND" = "codex" ]; then
   FAILED=$(jq -c 'select(.type=="turn.failed") | .error // .' "$EVENTS" 2>/dev/null | tail -1)
   [ -n "$FAILED" ] && [ "$OUTCOME" = "completed" ] && OUTCOME="failed"
   ERROR="$FAILED"
+elif [ "$BACKEND" = "claude" ]; then
+  # claude: no cwd flag, so cd. The brief goes on stdin. The CLI rejects a
+  # schema that carries a "$schema" key, so strip it. Shell commands are
+  # allowed for scoped checks and every git command is denied. Output arrives
+  # only at the end, so only the wall-clock ceiling applies.
+  CLAUDE_SCHEMA=$(jq -c 'del(."$schema")' "$SCHEMA")
+  (
+    cd "$REPO" && claude --print --output-format json --json-schema "$CLAUDE_SCHEMA" \
+      --permission-mode acceptEdits --allowedTools "Bash" --disallowedTools "Bash(git *)" \
+      ${MODEL:+--model "$MODEL"} ${RESUME:+--resume "$RESUME"} \
+      < "$BRIEF" > "$RAW" 2> "$STDERR"
+  ) &
+  PID=$!
+  wait_for_ceiling 0
+  if ! jq -se 'length == 1 and (.[0] | type == "object")' "$RAW" >/dev/null 2>&1; then
+    ERROR=$(jq -n --arg path "$RAW" '"claude response missing or malformed; inspect " + $path')
+    [ "$OUTCOME" = "completed" ] && OUTCOME="failed"
+  else
+    THREAD=$(jq -r '.session_id // empty' "$RAW" 2>/dev/null)
+    USAGE=$(jq -c '.usage // empty' "$RAW" 2>/dev/null)
+    if jq -e '.is_error != true and .structured_output != null' "$RAW" >/dev/null 2>&1; then
+      jq '.structured_output' "$RAW" > "$RESULT"
+    elif [ "$OUTCOME" = "completed" ]; then
+      OUTCOME="failed"
+      ERROR=$(jq -c 'if .is_error == true then {message: ((.result // "") | tostring | if . == "" then "claude reported an error; inspect stderr before retrying" else . end)}
+        else "claude returned no structured output; inspect stderr before retrying" end' "$RAW" 2>/dev/null)
+    fi
+  fi
 else
   # agy: no cwd flag, so cd and pass --add-dir. Prompt must be the flag value.
   # Output arrives only at the end, so only the wall-clock ceiling applies.
@@ -142,15 +185,7 @@ else
       --print-timeout "${MAX}s" < /dev/null > "$RAW" 2> "$STDERR"
   ) &
   PID=$!
-  while kill -0 "$PID" 2>/dev/null; do
-    sleep 5
-    if [ $(( $(date +%s) - START )) -gt $((MAX + 30)) ]; then OUTCOME="timeout"; break; fi
-  done
-  if [ "$OUTCOME" != "completed" ]; then
-    pkill -TERM -P "$PID" 2>/dev/null; kill -TERM "$PID" 2>/dev/null; sleep 2
-    pkill -KILL -P "$PID" 2>/dev/null; kill -KILL "$PID" 2>/dev/null
-  fi
-  wait "$PID" 2>/dev/null; EXIT=$?
+  wait_for_ceiling 30
   if ! jq -se 'length == 1 and (.[0] | type == "object")' "$RAW" >/dev/null 2>&1; then
     ERROR=$(jq -n --arg path "$RAW" '"agy response missing or malformed; inspect " + $path')
     [ "$OUTCOME" = "completed" ] && OUTCOME="failed"
