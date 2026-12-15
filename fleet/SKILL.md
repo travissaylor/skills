@@ -29,9 +29,9 @@ The T3 environment id of the machine you are on is also in `~/.t3/userdata/envir
 ## Rules that hold on every machine
 
 - **Reach another machine through T3**, not SSH. Pass the target's environment id from its machine file as `target.environmentId` to `delegate_task`, and pass a `target.projectId` from `t3_project_list` on that machine. If the machine file has no id, `t3_environment_links` lists the linked machines with their ids.
-- **The skills repo** is `github.com/travissaylor/skills`, cloned to `~/projects/skills` on each host. `make install` links every skill into `~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills` and `~/.gemini/skills`. Pull, then rerun `make install` after a new skill lands.
+- **The skills repo** is `github.com/travissaylor/skills`, cloned to `~/projects/skills` on each host. `make install` links every skill into `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills` and `~/.gemini/config/skills`, so Claude Code, Codex and Antigravity all load the same copy. Pull, then rerun `make install` after a new skill lands.
 - **This skill is linked from `~/projects/skills-main`**, a worktree of the skills repo that tracks the main branch, so it stays installed while `~/projects/skills` is on a feature branch. Refresh it with `git -C ~/projects/skills-main pull`. `make install` links every skill to the checkout it runs from, this one included, so after running it from `~/projects/skills`, point the `fleet` links back at `~/projects/skills-main/fleet`.
-- **Global instruction files** `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` on each host only name the machine and point here. Keep facts in the machine files, not in those files.
+- **Global instruction files** `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/AGENTS.md` on each host only name the machine and point here, one file per agent. If one is missing, create it from another. Keep facts in the machine files, not in those files.
 - **Install missing tools** instead of working around them. Then update the machine's file, so the next agent does not rediscover the gap.
 - **Record facts that stay true**: hardware limits, install methods, where things live. Leave out transient state such as free disk space or running PIDs.
 

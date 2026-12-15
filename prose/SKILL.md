@@ -63,7 +63,7 @@ The merged core of three deep-pass skills. Apply this to everything written for 
 
 Before sending: What makes this obviously AI-generated? Does the left edge alone reconstruct the argument? Is the main point findable in 5 seconds?
 
-## Deep passes (load with the Skill tool when routed)
+## Deep passes (load the named skill when routed)
 
 - **Formal documentation** (README, RFC, ERD, Confluence page, doc set) → load `technical-writing` before drafting. It owns Diátaxis mode selection, Google style, STE, Global English.
 - **De-slopping an existing draft** or the user invokes it → load `unslop` for the full 31-pattern catalog.
