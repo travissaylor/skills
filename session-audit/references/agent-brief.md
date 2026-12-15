@@ -1,6 +1,6 @@
 # Miner brief
 
-You are one miner in a session audit of the user's Claude Code history. The orchestrator's prompt gives your role, your files, and your output path. Your findings are leads: a script re-checks every quote and the orchestrator re-checks every claim on the live machine, so precision matters more than volume.
+You are one miner in a session audit of the user's agent session history: Claude Code, plus Codex and Antigravity when present. The orchestrator's prompt gives your role, your files, and your output path. Your findings are leads: a script re-checks every quote and the orchestrator re-checks every claim on the live machine, so precision matters more than volume.
 
 ## Inputs
 
@@ -19,23 +19,23 @@ You are one miner in a session audit of the user's Claude Code history. The orch
 
 For each skill or tool with repeated episodes, decide what actually went wrong. Read the episode, then assign one friction type:
 
-`misunderstood_request` · `wrong_approach` · `buggy_code` · `user_rejected_action` · `claude_got_blocked` · `user_stopped_early` · `wrong_file_or_location` · `excessive_changes` · `slow_or_verbose` · `tool_failed` · `skill_instruction_gap` (the skill ran but its text sent Claude the wrong way or left a step out) · `not_a_failure` (the regex fired on normal conversation, or the error was expected exploration).
+`misunderstood_request` · `wrong_approach` · `buggy_code` · `user_rejected_action` · `agent_got_blocked` · `user_stopped_early` · `wrong_file_or_location` · `excessive_changes` · `slow_or_verbose` · `tool_failed` · `skill_instruction_gap` (the skill ran but its text sent the agent the wrong way or left a step out) · `not_a_failure` (the regex fired on normal conversation, or the error was expected exploration).
 
-Mark `not_a_failure` freely. A steer that is the user adding scope, or a grep that exits 1 on no match, is not a failure. Then name the root cause in one line and the smallest fix: an edit to the skill (quote the line to change if you can see it), a script, a memory note, or a CLAUDE.md rule.
+Mark `not_a_failure` freely. A steer that is the user adding scope, or a grep that exits 1 on no match, is not a failure. Then name the root cause in one line and the smallest fix: an edit to the skill (quote the line to change if you can see it), a script, a memory note, or a rule in the instruction file the agent loads (`CLAUDE.md`, `AGENTS.md`, or `GEMINI.md`).
 
 ## Role B: pattern miner (reads one `digest-NN.md` + `stats.md`)
 
 Find what recurs across sessions and could cost fewer tokens or no tokens:
 
-1. **Token sinks.** Whole-file reads of the same big files, huge MCP or Bash results for a narrow question, re-deriving env, URLs, or IDs, Opus subagents doing lookups. Use `stats.md`'s carried-cost ranking: a large result early in a long session costs more than the same result at the end.
+1. **Token sinks.** Whole-file reads of the same big files, huge MCP or Bash results for a narrow question, re-deriving env, URLs, or IDs, subagents on the strongest model doing lookups. Use `stats.md`'s carried-cost ranking: a large result early in a long session costs more than the same result at the end.
 2. **Deterministic tooling.** A shell or API sequence with the same shape each time. `stats.md` lists repeated tool sequences: explain what each one is doing and what script would replace it.
 3. **Skill candidates or skill fixes.** A multi-step workflow that needs judgment but has the same shape each time, prompts the user retypes in similar words, or an existing skill they have to steer.
 
 ## Before proposing, check it doesn't exist
 
-- `ls ~/.claude/skills/` and the likely skill's `scripts/`, then `grep -il "<keyword>" ~/.claude/projects/*/memory/*.md`.
+- `ls ~/.agents/skills/ ~/.claude/skills/` and the likely skill's `scripts/`, then `grep -il "<keyword>" ~/.claude/projects/*/memory/*.md`.
 - An existing skill or script that sessions didn't use is itself a finding: say "exists, not reached for".
-- Read the followups memory (`ls ~/.claude/projects/*/memory/*session_audit_followups*`) if one exists. A shelved item that recurred goes under the title prefix `STILL SHELVED:`.
+- Read the follow-ups note if one exists: `ls ~/.claude/projects/*/memory/*session_audit_followups* ~/.claude/session-audit/followups.md`. A shelved item that recurred goes under the title prefix `STILL SHELVED:`.
 
 ## Output format (the verify script parses this, so keep it exact)
 

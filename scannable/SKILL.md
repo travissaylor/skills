@@ -1,6 +1,6 @@
 ---
 name: scannable
-description: "Deep restructuring pass: the full semantic-density, typographic-hierarchy, and ADHD re-orientation spec with sources. The `prose` skill carries the everyday core. Load this for /scannable or when restructuring a wall of text."
+description: "Deep restructuring pass: the full semantic-density, typographic-hierarchy, and ADHD re-orientation spec with sources. The `prose` skill carries the everyday core. Load this when the user asks for scannable by name or when restructuring a wall of text."
 ---
 
 <!-- This file quotes filler and hedging phrases as counter-examples. Vocabulary checks are skipped here. Punctuation checks stay live. -->

@@ -1,4 +1,4 @@
-.PHONY: check lint lint-ci test baseline install-hooks install
+.PHONY: check lint lint-ci test baseline install-hooks install validate-spec check-agents
 
 .DEFAULT_GOAL := check
 
@@ -24,12 +24,25 @@ install-hooks:
 	git config core.hooksPath .githooks
 	chmod +x .githooks/pre-commit
 
-# Symlinks every skill into the Claude, Codex, agents, and Gemini skill directories.
+# Symlinks every skill into the skill directories of Claude Code, Codex, and Antigravity.
 install:
 	tools/install_skills.sh
 
-# Compile check, then test, then the baseline-filtered lint. Run before pushing.
+# Validates every skill against the Agent Skills specification. Skips with a
+# notice when the skills-ref package is not installed. CI installs it.
+validate-spec:
+	python3 tools/validate_spec.py
+
+# Asks each agent CLI on this machine whether it loads the skills. Skips an
+# agent whose CLI is not installed. Calls no model.
+check-agents:
+	python3 tools/check_agents.py
+
+# Compile check, test, the baseline-filtered lint, then the two cross-agent
+# checks. Run before pushing.
 check:
 	python3 -m compileall -q tools/
 	$(MAKE) test
 	$(MAKE) lint-ci
+	$(MAKE) validate-spec
+	$(MAKE) check-agents

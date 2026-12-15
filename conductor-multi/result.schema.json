@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Conductor unit report",
-  "description": "The structured report every executor returns for one unit. Enforced with codex --output-schema and agy --json-schema.",
+  "description": "The structured report every executor returns for one unit. Enforced with codex --output-schema, agy --json-schema, and claude --json-schema.",
   "type": "object",
   "properties": {
     "status": {

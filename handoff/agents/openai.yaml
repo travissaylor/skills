@@ -1,0 +1,5 @@
+# Codex reads this file. It is the Codex counterpart of the
+# `disable-model-invocation: true` key in SKILL.md, which Claude Code reads.
+# Both say the same thing: run this skill only when the user asks for it.
+policy:
+  allow_implicit_invocation: false

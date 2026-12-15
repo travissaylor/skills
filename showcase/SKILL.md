@@ -3,15 +3,21 @@ name: showcase
 description: Build an artifact that presents a body of work with visuals. A self-contained HTML page with diagrams, screenshots, and short text, for someone who was not in the room (another engineer, product, the ML team, a reviewer). Covers the six shapes Travis asks for (work explainer, option comparison, data-model + ecosystem fit, PR companion, demo readout, research report) and bakes in the fixes he has asked for on every one (no overlapping diagram text, visuals over paragraphs, generic names, enough context to skip the repo). Use when Travis says "create an artifact that…", "bring it all together with visuals", "companion artifact for the PR", "compare the two options", "visualize the data model", "help me plan the demo", or "does this artifact still hold true".
 ---
 
-# /showcase
+# Present a body of work as one page
 
 Not a prose skill. `prose` handles wording. This skill handles **what the page is, what goes on it, and the checks that stop the 5-6 fix rounds** that every artifact of this kind went through before (overlap, cut-off text, too many words, fixture names, missing context).
 
 ## 0. Load the right helpers, then pick the shape
 
-Always load artifact-design first (page contract, tokens, dark mode, phone width). Then per content: artifact-diagramming for any diagram, dataviz for any chart or stat.
+The artifact is one self-contained HTML file. Any agent can build it, and where it gets published depends on the agent (section 3).
 
-A **diff-ordered reviewer walkthrough** belongs to pr-walkthrough instead. A PR *companion* (screenshots + short explanations) belongs here.
+If your agent has design helper skills, load them first. In Claude Code that means artifact-design (page contract, tokens, dark mode, phone width), then per content artifact-diagramming for any diagram and dataviz for any chart or stat. Without them, hold the page to this contract yourself:
+
+- One HTML file with inline CSS and plain inline JS. No external requests, so no CDN scripts, web fonts, or remote images.
+- Colors come from `:root` custom properties, redefined under `prefers-color-scheme: dark`.
+- A system font stack, a text column no wider than about 70 characters, and a layout that reads at 390px wide with no sideways scroll.
+
+A **diff-ordered reviewer walkthrough** belongs to a PR walkthrough skill when your agent has one. A PR *companion* (screenshots + short explanations) belongs here.
 
 | Shape | Travis's words | Skeleton |
 |---|---|---|
@@ -43,19 +49,20 @@ Overlapping labels, missing spaces between words, and cut-off text have been rep
 - Use `text-anchor="middle"` with an explicit `x` at box centre, `dominant-baseline="middle"`. One `<text>` per line, no `<tspan>` kerning tricks.
 - Arrows leave from box edges, never centres. Label arrows above the midpoint with a background-colored halo rect behind the text.
 - Minimum font 12px at 100% zoom, 14px for anything the reader must act on.
-- Colors from `:root` tokens only, with the dark-mode redefinitions that artifact-design requires. Test both themes.
-- **Render check before publishing**: open the file in agent-browser (a plain `file://` open in a throwaway session is fine), `screenshot` once at 1280 wide and once at 390 wide, `Read` both, and look specifically for overlap, clipping, and words run together. Fix, then re-shoot once. This single check is what the old sessions skipped.
+- Colors from `:root` tokens only, with the dark-mode redefinitions the page contract requires. Test both themes.
+- **Render check before publishing**: open the file in whatever browser tool your agent has, such as agent-browser, a Playwright connector, or a built-in browser subagent. A plain `file://` open in a throwaway session is fine. Take one screenshot at 1280 wide and one at 390 wide, view both images, and look specifically for overlap, clipping, and words run together. Fix, then re-shoot once. This single check is what the old sessions skipped. With no browser tool at all, say the page was not render-checked.
 
 ## 3. Publish
 
-- Publish private by default with the `Artifact` tool. Say the URL and one line: "Share-ready. Say the word and I'll link it from the PR or Notion page."
+- **In Claude Code**, publish private by default with the `Artifact` tool. Say the URL and one line: "Share-ready. Say the word and I'll link it from the PR or Notion page."
+- **In an agent with no publishing tool**, such as Codex or Antigravity, the HTML file is the deliverable. Save it where the user keeps such files, give its absolute path, and offer to attach it to the PR or page.
 - **PR companion**: after he shares it, put the link under `## References` in the PR body. Paste the template sections, because `gh pr edit --body` bypasses the template.
 - **Notion**: when he asks to attach it, add the link to the page's body, not as a comment.
-- Keep the source HTML in the session scratchpad and name it after the shape (`showcase-<slug>.html`) so a later session can republish to the same URL.
+- Keep the source HTML in the session scratch directory and name it after the shape (`showcase-<slug>.html`) so a later session can republish to the same URL.
 
 ## 4. "Does this artifact still hold true?"
 
-Read the artifact with `Artifact read`, list every factual claim that names code, a table, an endpoint, a flag, or a decision, check each against main or the memory file, and answer with a table: claim, still true or changed or gone, what changed. Offer to republish with the fixes. Do not silently republish.
+Read the page first, in Claude Code through the `Artifact` tool's read action and in other agents from the saved HTML file. List every factual claim that names code, a table, an endpoint, a flag, or a decision, check each against main or your agent's memory notes, and answer with a table: claim, still true or changed or gone, what changed. Offer to republish with the fixes. Do not silently republish.
 
 ## Pre-publish checklist (do all, once)
 

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 __all__ = [
+    "AGENT_SKILL_DIRS",
     "Finding",
     "Skill",
     "parse_frontmatter",
@@ -29,6 +30,22 @@ __all__ = [
 ]
 
 SKIP_DIRS = frozenset({"tools", "node_modules"})
+
+# Where each agent looks for user-level skills, relative to the home directory.
+# tools/install_skills.sh links every skill into each one, and a test holds the
+# two lists equal.
+#   .agents/skills         the cross-agent convention: Codex and Antigravity
+#   .claude/skills         Claude Code
+#   .codex/skills          Codex, its older location
+#   .gemini/skills         Antigravity CLI
+#   .gemini/config/skills  Antigravity app, CLI, and IDE
+AGENT_SKILL_DIRS = (
+    ".agents/skills",
+    ".claude/skills",
+    ".codex/skills",
+    ".gemini/skills",
+    ".gemini/config/skills",
+)
 
 # Codes that no directive and no baseline can hide. A privacy finding that is
 # suppressed is still published, and a baselined one writes the leak into a
