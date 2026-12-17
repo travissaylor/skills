@@ -101,7 +101,7 @@ One `SKILL.md` is installed into Claude Code, Codex, and Antigravity. These code
 
 SK302 reads one line at a time and knows a fixed list of tokens. It cannot tell that a paragraph assumes a feature without naming it, and it accepts a line that names the agent in passing. Treat a clean run as "no known single-agent token is unlabeled", and read new skills with the other agents in mind.
 
-**Writing a step that agents do differently.** State the goal once, in words every agent can act on. Then give one line or one table row per agent that names the agent and its mechanism. `conductor/SKILL.md` has the pattern for subagents.
+**Writing a step that agents do differently.** State the goal once, in words every agent can act on. Then give one line or one table row per agent that names the agent and its mechanism. `session-audit/SKILL.md` has the pattern for subagents.
 
 **A skill for one agent only.** Say so in the frontmatter with a `compatibility` line that names the agent, as the Agent Skills specification intends, then switch the two checks off for that file:
 
@@ -178,13 +178,13 @@ Two HTML comments turn off checks in a file:
 
 **The rule: suppress a check only when the file is a legitimate exception, never to hide a defect.**
 
-Four skills carry file-wide suppressions today. `prose`, `unslop`, and `technical-writing` are dictionaries of banned words, and `scannable` quotes filler and hedging phrases as counter-examples. They must quote "delve" and "utilize" and "It is also worth noting" to teach an agent to avoid them, so vocabulary checks fire on the rules they define. Each of the four carries:
+One skill carries a file-wide suppression today. `technical-writing` quotes the words it tells an agent to avoid, such as "utilize" and "facilitate", so vocabulary checks fire on the rules it defines. It carries:
 
 ```
 <!-- lint-skip-file: SK207,SK210,SK211,SK212,SK213 -->
 ```
 
-That list is the word-list codes and nothing else. The punctuation codes SK201 through SK205 are never suppressed this way, in these files or any other. A rule-source file has no reason to contain a real em dash or a real semicolon, and those codes are exactly the backlog the linter exists to report. Suppressing them would make the tool agree with itself while the defects stay.
+That list is the word-list codes and nothing else. The punctuation codes SK201 through SK205 are never suppressed this way, in this file or any other. A rule-source file has no reason to contain a real em dash or a real semicolon, and those codes are exactly the backlog the linter exists to report. Suppressing them would make the tool agree with itself while the defects stay.
 
 `technical-writing/SKILL.md` also carries one `lint-skip-next-line: SK205`, on the line where the no-slashes rule quotes `a/b` as the example of what not to write.
 
@@ -208,11 +208,7 @@ The skill installer has its own test, `tools/test_install_skills.py`. It runs `t
 
 ## Known gaps
 
-One remaining defect in the acceptance corpus cannot be caught by static analysis. It is recorded in `tools/fixtures/known_gaps.json` and held under test in `KnownGapsTest`:
-
-| Gap | The defect | What would catch it |
-|---|---|---|
-| `defect-6-cross-skill-self-modification` | `technical-writing/SKILL.md:21` instructs the agent to edit another skill's rule list. That is unbounded cross-skill self-modification with no guard on what may be written. | A policy check over write targets, driven by a declared per-skill write scope in frontmatter. |
+A defect that static analysis cannot catch is recorded in `tools/fixtures/known_gaps.json` and held under test in `KnownGapsTest`. No gap is recorded today. The last one was a line in `technical-writing` that told the agent to edit another skill's rule list, and that line is gone.
 
 Each entry states the path, the anchor text, why the linter cannot reach it, and what would. The test suite asserts the anchors still appear at those paths, so a gap entry cannot rot into a stale claim about a file that changed.
 
@@ -233,6 +229,8 @@ The tradeoff is real. There is no YAML parser, so `core.parse_frontmatter` handl
     tools/skill_lint/checks_prose.py  SK201 to SK213
     tools/skill_lint/cli.py           flags, output formatting, baseline, exit codes
     tools/test_skill_lint.py          the test suite
+    tools/lint_prose.py               the prose checks on any Markdown or text file
+    tools/test_lint_prose.py          contract tests for lint_prose.py
     tools/validate_spec.py            Agent Skills specification check, needs skills-ref
     tools/check_agents.py             has the installed agent CLIs load every skill
     tools/test_check_agents.py        contract tests for check_agents.py, with stand-in CLIs

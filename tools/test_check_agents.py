@@ -94,6 +94,22 @@ class CheckAgentsTest(unittest.TestCase):
         self.bin = Path(self.temp.name) / "bin"
         self.bin.mkdir()
 
+    def skill_tree(self) -> str:
+        """A repo root with one ordinary skill and one manual-only skill.
+
+        The real repo has no manual-only skill today, so the manual-only path
+        is checked here.
+        """
+        root = Path(self.temp.name) / "repo"
+        for name, extra in (("prose", ""), ("ship-it", "disable-model-invocation: true\n")):
+            (root / name).mkdir(parents=True)
+            (root / name / "SKILL.md").write_text(
+                "---\nname: %s\ndescription: A stand-in skill. Use when a test needs one.\n%s---\n\n# Stand-in\n" % (name, extra)
+            )
+        (root / "ship-it" / "agents").mkdir()
+        (root / "ship-it" / "agents" / "openai.yaml").write_text("policy:\n  allow_implicit_invocation: false\n")
+        return str(root)
+
     def stand_in(self, *names):
         for name in names:
             path = self.bin / name
@@ -113,7 +129,14 @@ class CheckAgentsTest(unittest.TestCase):
         result = self.invoke("--require", "claude,codex")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASS claude", result.stdout)
-        self.assertRegex(result.stdout, r"PASS codex: offers \d+ skills to the model and keeps [1-9]\d* manual-only")
+        self.assertRegex(result.stdout, r"PASS codex: offers [1-9]\d* skills to the model and keeps \d+ manual-only")
+
+    def test_manual_only_skill_stays_out_of_the_codex_list(self):
+        self.stand_in("claude", "codex")
+        result = self.invoke(self.skill_tree(), "--require", "claude,codex")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS claude: its validator accepts all 2 skills", result.stdout)
+        self.assertIn("PASS codex: offers 1 skills to the model and keeps 1 manual-only", result.stdout)
 
     def test_missing_cli_is_a_skip_unless_required(self):
         result = self.invoke()
@@ -126,13 +149,14 @@ class CheckAgentsTest(unittest.TestCase):
 
     def test_each_failure_is_reported(self):
         self.stand_in("claude", "codex")
+        root = self.skill_tree()
         for mode, message in (
             ("claude-rejects", "claude plugin validate --strict failed"),
             ("codex-drops-one", "codex does not list prose"),
             ("codex-offers-manual", "but the skill is manual-only"),
         ):
             with self.subTest(mode=mode):
-                result = self.invoke(mode=mode)
+                result = self.invoke(root, mode=mode)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)
 

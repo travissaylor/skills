@@ -7,7 +7,7 @@ description: Decides whether an old thread's PR or branch is still worth finishi
 
 Get the user back into an old piece of work with as little reading as possible, or clear it out if it is no longer needed.
 
-This skill is about one piece of work: this thread's PR or branch, or the one the user names. To rebuild context across many sessions with no specific PR in mind, use `recall` instead.
+This skill is about one piece of work: this thread's PR or branch, or the one the user names.
 
 Saying "catch up" authorizes these, and nothing more: closing this work's own PRs and issues, the courtesy comment on a teammate's PR described below, rebasing and pushing with `--force-with-lease` on a branch the user owns, and stopping processes this work started. Never merge, and never close a PR someone else opened. Post every GitHub comment through `leaving-pr-comments`.
 
