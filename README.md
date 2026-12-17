@@ -72,6 +72,29 @@ Install one skill with `npx skills@latest add travissaylor/skills/<name>`, or al
   npx skills@latest add travissaylor/skills/conductor-multi
   ```
 
+### Pull requests
+
+Nine skills that take a change from finished code to a merged PR, and pick old work back up. The ideas come from [tstack](https://github.com/t3dotgg/tstack) (MIT), rewritten for three agents and for a setup where Claude carries most of the load and Codex and Gemini run on small plans. Reviews use Claude by default and reach for another provider only when the change is risky or the user asks. Personal settings, such as reviewer models and repos that may never be merged unattended, live in `~/.config/pr-workflow/settings.md`, outside the repo. Start from `review-loop/settings-template.md`. Install all nine together.
+
+| Skill | Say | What it does |
+|---|---|---|
+| **full-send** | "full send" | Proves, reviews, files, and watches the change, then merges once the merge gate passes |
+| **full-stop** | "full stop" | The same steps, but stops when the PR is ready for the user to merge |
+| **review-loop** | "review loop" | Has a second model review the change in up to two rounds, from the cheapest tier that fits the risk |
+| **second-opinion** | "second opinion" | One parallel round of critique from two or three providers, compared side by side |
+| **file-pr** | "file a PR" | Opens a PR that leads with the problem and states how the change was proven |
+| **babysit-pr** | "babysit" | Watches CI and review bots, fixes real findings, and dismisses false ones. Ships `pr_wait.py` for agents outside T3 Code |
+| **modernize** | "modernize" | Rebases an old PR and decides whether it should still exist |
+| **catch-up** | "catch up" | Drops a thread's obsolete work and cleans up, or updates it and summarizes where it stands |
+| **leaving-pr-comments** | (automatic) | Formats comments an agent posts on the user's behalf |
+
+```
+for s in full-send full-stop review-loop second-opinion file-pr babysit-pr modernize catch-up leaving-pr-comments
+do
+  npx skills@latest add "travissaylor/skills/$s"
+done
+```
+
 ### Context
 
 Three skills that carry a session across agents (Claude Code, Codex, Antigravity) and machines. Handoff documents live in `~/handoffs/<project>/` and sync between machines over rsync, so the same file is there whichever agent picks it up. The writing side never needs to know where the work goes next. The reading side, `pickup` or `recall`, works the same in any agent on any peer. Install all three together.
