@@ -204,7 +204,7 @@ The linter's SK3xx codes are the static half. Two scripts are the other half, an
 
 An agent whose CLI is not on PATH is skipped. `--require claude,codex` turns a missing CLI into a failure, which is how the `agent-loaders` CI job runs it, against pinned CLI versions.
 
-The skill installer has its own test, `tools/test_install_skills.py`. It runs `tools/install_skills.sh` against a throwaway home directory and asserts that every skill is linked into every directory in `core.AGENT_SKILL_DIRS`.
+The skill installer has its own test, `tools/test_install_skills.py`. It runs `tools/install_skills.sh` against a throwaway home directory and asserts that every skill is linked into every directory in `core.AGENT_SKILL_DIRS`. CI runs it on Ubuntu only. The installer must also work on the Bash 3.2 that ships with macOS, so after changing it, run the test on a Mac with `SKILLS_TEST_BASH=/bin/bash python3 tools/test_install_skills.py`.
 
 ## Known gaps
 
