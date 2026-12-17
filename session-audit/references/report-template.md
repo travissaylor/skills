@@ -6,11 +6,11 @@ Write the report to `$REPORTS/session-audit-<YYYY-MM-DD>.md` and paste the same 
 # Session audit: <from> to <to>
 
 Corpus: N sessions, N prompts, N tool calls, $N recorded cost (cost-state present in K/N sessions). <If last_run is >25 days back: "Sessions before <date> were already auto-deleted.">
-Method: distiller v2 → M digests + E episode files. A miners on <model> (T tokens total). F findings raised, V quote-verified, L survived the live check.
+Method: distiller v2 → M digests covering K of N sessions + E episode files (X episodes left out by sampling). A miners on <model> (T tokens total). F findings raised, V quote-verified, L survived the live check.
 
 ## Did the last fixes hold
 | Fix | Metric (per session) | Baseline → now | Verdict |
-(copied from the stats.md "Trend" block. A NOT HOLDING row goes to "Do today".)
+(copied from the stats.md "Trend" block. A NOT HOLDING row goes to "Do today". A PENDING row is a fix accepted in an earlier audit with no ship date: list it with the verdict "pending since <date>".)
 
 ## Do today (each verified live)
 1. <fix>. <evidence: sessions, count from stats.md>. Check: `<command you ran>` → <what it showed>.

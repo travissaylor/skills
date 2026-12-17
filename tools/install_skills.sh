@@ -16,7 +16,9 @@
 # Anything else at the target path, a copy or a link elsewhere, is moved to
 # ~/.skills-backup/<timestamp>/<target dir name>/<name> before the link is
 # made, outside every directory the agents scan, so a stale SKILL.md cannot
-# keep loading under the same skill name. Nothing is deleted.
+# keep loading under the same skill name. Nothing is deleted, with one
+# exception: a link into this repo whose skill no longer exists is removed, so
+# a retired skill stops showing up after the next install.
 set -u
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,5 +46,11 @@ for target in $TARGETS; do
       echo "  link    $name"
     fi
     run ln -s "$dir" "$dest"
+  done
+  for dest in "$target"/*; do
+    [ -L "$dest" ] && [ ! -e "$dest" ] || continue
+    case "$(readlink "$dest")" in
+      "$REPO"/*) echo "  remove  $(basename "$dest") (its skill left this repo)"; run rm "$dest" ;;
+    esac
   done
 done

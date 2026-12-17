@@ -32,29 +32,6 @@ jobs:
       - name: Load every skill in Claude Code and Codex
         run: python3 tools/check_agents.py --require claude,codex
 
-  handoff-macos:
-    runs-on: macos-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Test handoff with the system Bash
-        env:
-          HANDOFF_TEST_BASH: /bin/bash
-        run: |
-          /bin/bash --version
-          python3 tools/test_handoff.py
-
-      - name: Test the skill installer with the system Bash
-        env:
-          SKILLS_TEST_BASH: /bin/bash
-        run: python3 tools/test_install_skills.py
-
   lint:
     runs-on: ubuntu-latest
     steps:

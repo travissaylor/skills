@@ -1,4 +1,7 @@
-"""Prose checks (SK201-SK213), sourced from unslop and technical-writing.
+"""Prose checks (SK201-SK213). The word lists below are the source of record.
+
+They began as the catalog in the retired unslop skill and the rules in
+technical-writing. A list changes here, not in a skill.
 
 Every check runs on core.prose_view(), which masks fenced blocks, blockquotes,
 inline code, and URLs while preserving offsets, so line numbers stay true.
@@ -11,7 +14,7 @@ from .core import Finding, prose_view
 
 # --- Rule data -------------------------------------------------------------
 
-# unslop pattern 7. The source gives no per-word replacement.
+# Inflated vocabulary. No per-word replacement is recorded.
 AI_VOCAB = [
     "additionally",
     "crucial",
@@ -31,14 +34,14 @@ AI_VOCAB = [
     "vibrant",
 ]
 
-# unslop pattern 23.
+# Filler phrases.
 FILLER = {
     "in order to": "to",
     "due to the fact that": "because",
     "it is important to note that": "nothing, delete it",
 }
 
-# unslop pattern 24. Fires only when two or more stack on one line.
+# Hedges. Fires only when two or more stack on one line.
 HEDGES = [
     "arguably",
     "conceivably",
@@ -53,7 +56,7 @@ HEDGES = [
     "seemingly",
 ]
 
-# unslop pattern 26. Value is the source's replacement, or None when it gives none.
+# Abstract metaphor nouns. Value is the plain replacement, or None when there is none.
 METAPHOR_NOUNS = {
     "substrate": "base",
     "wedge": "add",
@@ -76,7 +79,7 @@ METAPHOR_NOUNS = {
     "flywheel": None,
 }
 
-# unslop pattern 31.
+# Fancy words with a plain replacement.
 FANCY_WORDS = {
     "utilize": "use",
     "leverage": "use",

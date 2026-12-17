@@ -72,10 +72,6 @@ SEMICOLON_KEY = "SK203\t%s\tsemicolon, use a period instead" % COUNTED_MD
 NEW_EM_DASH_LINE = "The cleanup runs after %s the archive follows." % EM_DASH
 BUG_LINE = "A new line with an em dash %s and a semicolon; plus TODO." % EM_DASH
 
-# The skill that still disables model invocation. SK105 must stay silent on it,
-# and the check must stay reachable, so the condition itself is asserted.
-DISABLED_INVOCATION_PATH = "recall/SKILL.md"
-DISABLED_INVOCATION_KEY = "disable-model-invocation: true"
 
 
 # --- Module loading -----------------------------------------------------------
@@ -459,15 +455,8 @@ class RepoCorpusTest(unittest.TestCase):
                 )
 
     def test_sk105_fires_nowhere(self):
-        """recall still disables model invocation, but its description no longer
-        reads as an auto-trigger, so the check has nothing left to report."""
-        text = (REPO / DISABLED_INVOCATION_PATH).read_text(encoding="utf-8")
-        self.assertIn(
-            DISABLED_INVOCATION_KEY,
-            text,
-            "%s no longer disables model invocation, so this test proves nothing"
-            % DISABLED_INVOCATION_PATH,
-        )
+        """No skill in the repo is manual-only today, so SK105 has nothing to
+        report here. The sk105 fixture keeps the check itself under test."""
         self.assertEqual(
             {f.path for f in self.findings if f.code == "SK105"},
             set(),
@@ -597,7 +586,7 @@ class PortabilityTest(unittest.TestCase):
             for skill in core.discover_skills(REPO)
             if str(skill.frontmatter.get("disable-model-invocation", "")).lower() == "true"
         ]
-        self.assertTrue(manual, "no manual-only skill left, so this test proves nothing")
+        # No skill is manual-only today. The SK303 fixtures above keep the rule under test.
         for skill in manual:
             policy = skill.dir / "agents" / "openai.yaml"
             self.assertTrue(policy.is_file(), "%s has no agents/openai.yaml" % skill.name)
@@ -970,7 +959,7 @@ class RealRepoGateTest(unittest.TestCase):
 
             # SK009 covers repo markdown no skill owns, the root README included,
             # so the same line fires all three codes in both files.
-            for rel in ("README.md", "conductor/SKILL.md"):
+            for rel in ("README.md", "fleet/SKILL.md"):
                 target = copy / rel
                 target.write_text(
                     target.read_text(encoding="utf-8") + "\n" + BUG_LINE + "\n",
@@ -996,7 +985,7 @@ class RealRepoGateTest(unittest.TestCase):
                 by_path,
                 {
                     "README.md": {"SK201", "SK203", "SK009"},
-                    "conductor/SKILL.md": {"SK201", "SK203", "SK009"},
+                    "fleet/SKILL.md": {"SK201", "SK203", "SK009"},
                 },
                 "no file beyond the two edited ones may be reported",
             )
@@ -1063,7 +1052,7 @@ class DiscoveryTest(unittest.TestCase):
         core = load("core")
         names = {skill.name for skill in core.discover_skills(REPO)}
         self.assertNotIn("tools", names)
-        self.assertIn("conductor", names)
+        self.assertIn("fleet", names)
 
     def test_repo_markdown_skips_tools(self):
         core = load("core")
@@ -1090,9 +1079,8 @@ class KnownGapsTest(unittest.TestCase):
         gaps = data["gaps"]
         self.assertEqual(
             {gap["id"] for gap in gaps},
-            {
-                "defect-6-cross-skill-self-modification",
-            },
+            set(),
+            "no gap is recorded today, add the id here with its manifest entry",
         )
         for gap in gaps:
             for field in ("defect", "why_not_checkable", "what_would_catch_it"):
