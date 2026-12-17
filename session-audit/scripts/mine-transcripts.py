@@ -16,6 +16,14 @@ ap.add_argument("--since", help="sessions starting on/after YYYY-MM-DD")
 ap.add_argument("--until", help="sessions starting before YYYY-MM-DD")
 ap.add_argument("--project", help="substring filter on the project dir name")
 ap.add_argument("--chunk-kb", type=int, default=45, help="digest/episode chunk size (default 45KB ≈ 22k tokens at ~2 bytes/token; Read caps at 25k)")
+ap.add_argument("--max-digests", type=int, metavar="N",
+                help="write at most N digest files, so at most N digest miners. Sessions are picked by trouble (tool errors, "
+                     "steers, interrupts) and by output tokens, in turn, and only the picked ones get a digest. "
+                     "stats.md, signals.json and the episodes still cover every session (default: no cap)")
+ap.add_argument("--sample-episodes", type=int, metavar="K",
+                help="keep at most K failure episodes per skill, tool and error signature, each from a different session, and "
+                     "drop an error seen in one session only unless a skill owned the turn. Steers and interrupts always stay "
+                     "(default: keep every episode)")
 ap.add_argument("--min-sessions", type=int, default=3, help="min distinct sessions for a repeated-sequence candidate")
 ap.add_argument("--root", help="projects dir to read (default ~/.claude/projects; tests pass a fixture)")
 ap.add_argument("--data", help="local audit data dir holding ledger/, fixes.json, metrics.json (e.g. ~/.claude/session-audit)")
@@ -32,7 +40,9 @@ KNOWN_TYPES = {"user", "assistant", "system", "attachment", "summary", "mode", "
                "tag", "agent-name", "permission-mode", "pr-link", "frame-link", "artifact-comment-monitor",
                "artifact-autoreact-ledger",
                # 2.1.32x request-logging records: no usage, tool results, or skill fields
-               "session-owner", "api-request", "api-request-shape", "api-request-blob", "tools-used"}
+               "session-owner", "api-request", "api-request-shape", "api-request-blob", "tools-used",
+               # 2.1.4xx request-routing and data-flow records: the same. call-started repeats a tool_use name and input
+               "api-request-route", "call-started", "data-flow-records", "data-flow-incomplete", "derived-from"}
 GENERIC_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "Grep", "Glob", "ToolSearch", "TodoWrite", "NotebookEdit"}
 TRIVIAL_SHAPES = {"ls", "echo", "pwd", "true", "wc", "head", "tail", "cat", "sed -n", "grep", "sort", "uniq", "awk",
                   "cut", "tr", "xargs", "find", "jq", "python3", "date", "which", "test", "["}
@@ -293,6 +303,7 @@ def step_key(tu):
 
 for s in sessions:
     sid = s["id"]
+    steers_before, interrupts_before = len(steers), len(interrupts)
     fold_usage(s, agg["model_tokens"])
     tool_counts(s, sid, False)
     for sub in s["subs"]:
@@ -339,10 +350,16 @@ for s in sessions:
     tot = C(); [tot.update(u) for u in s["usage"].values()]
     subtot = C(); [subtot.update(u) for sub in s["subs"] for u in sub["usage"].values()]
     cost = (s["cost"] or {}).get("totalCostUSD")
+    errors = sum(1 for t in tools.values() if t["err"])
+    sub_errors = sum(1 for sub in s["subs"] for t in sub["tools"].values() if t["err"])
+    redirects = len(steers) - steers_before + len(interrupts) - interrupts_before
     per_session.append(dict(id=sid, project=s["project"], start=(s["first"] or "")[:16], raw_kb=s["raw_kb"],
                             api_calls=len(s["usage"]), subagents=len(s["subs"]), tokens=dict(tot), sub_tokens=dict(subtot),
                             cost_state_usd=round(cost, 2) if cost else None, tool_calls=len(tools),
-                            errors=sum(1 for t in tools.values() if t["err"]), skills=sorted({x for x in s["msg_skill"].values() if x})))
+                            errors=errors, skills=sorted({x for x in s["msg_skill"].values() if x}),
+                            # --max-digests ranks on these two. A steer or an interrupt outweighs a single tool error.
+                            trouble=errors + sub_errors + 5 * redirects,
+                            out_tokens=tot["output_tokens"] + subtot["output_tokens"]))
 
 metrics["sessions"] = len(sessions)
 metrics["interrupts"] = len(interrupts); metrics["steer_candidates"] = len(steers); metrics["error_flails"] = len(flails)
@@ -402,6 +419,10 @@ if DATA:
         for f in json.loads(fx.read_text()):
             cur = rates.get(f["metric"])
             if cur is None: ledger_lines.append(f"- FIX {f['id']}: metric `{f['metric']}` not computed"); continue
+            if not f.get("shipped"):  # accepted in an earlier audit and never marked shipped
+                ledger_lines.append(f"- FIX {f['id']}: PENDING since {f.get('accepted') or 'an earlier audit'}, no ship date. "
+                                    f"{f['metric']} baseline {f.get('baseline')} → now {cur}. Ship it and set `shipped`, or drop the entry.")
+                continue
             better = cur < f["baseline"] if f.get("better", "lower") == "lower" else cur > f["baseline"]
             verdict = "holding" if better else "NOT HOLDING"
             if f["shipped"] > first:  # sessions before the ship date dilute the rate
@@ -453,19 +474,59 @@ def render(s):
     return out
 
 
-idx, chunk, size, digest_of = 0, [], 0, {}
-def flush():
-    global idx, chunk, size
-    if chunk: idx += 1; (OUT / f"digest-{idx:02d}.md").write_text("\n".join(chunk))
-    chunk, size = [], 0
-for s, ps in zip(sessions, per_session):
+LIMIT = args.chunk_kb * 1000
+RENDERED = [render(s) for s in sessions]
+
+
+def pieces_of(s, ps, lines):
+    """One session's digest block. A block larger than a digest file is cut at line ends into pieces that each fit,
+    and every later piece repeats the session id so verify-findings.py still joins them."""
     t = ps["tokens"]
-    block = (f"\n## SESSION {s['id']} project={s['project']} start={ps['start']} raw={s['raw_kb']}KB api_calls={ps['api_calls']} "
-             f"out_tokens={t.get('output_tokens', 0) // 1000}k cost_state=${ps['cost_state_usd']} subagents={len(s['subs'])} errors={ps['errors']}\n"
-             + "\n".join(render(s)) + "\n")
-    if size + len(block) > args.chunk_kb * 1000 and chunk: flush()
-    chunk.append(block); size += len(block); digest_of[s["id"]] = idx + 1
-flush()
+    head = (f"\n## SESSION {s['id']} project={s['project']} start={ps['start']} raw={s['raw_kb']}KB api_calls={ps['api_calls']} "
+            f"out_tokens={t.get('output_tokens', 0) // 1000}k cost_state=${ps['cost_state_usd']} subagents={len(s['subs'])} errors={ps['errors']}")
+    out, cur, filled = [], head, False
+    for l in lines:
+        if filled and len(cur) + len(l) + 2 > LIMIT:
+            out.append(cur + "\n"); cur, filled = f"\n## SESSION {s['id']} (cont.) project={s['project']} start={ps['start']}", False
+        cur += "\n" + l; filled = True
+    return out + [cur + "\n"]
+
+
+PIECES = [pieces_of(s, ps, lines) for s, ps, lines in zip(sessions, per_session, RENDERED)]
+
+
+def pack(picked):
+    """Digest files for the picked session indexes, in time order: a list of files, each a list of (index, piece)."""
+    files, cur, size = [], [], 0
+    for i in sorted(picked):
+        for piece in PIECES[i]:
+            if cur and size + len(piece) > LIMIT: files.append(cur); cur, size = [], 0
+            cur.append((i, piece)); size += len(piece)
+    return files + [cur] if cur else files
+
+
+everyone = list(range(len(sessions)))
+mined = everyone
+if args.max_digests and len(pack(everyone)) > args.max_digests:
+    by_trouble = [i for i in sorted(everyone, key=lambda i: -per_session[i]["trouble"]) if per_session[i]["trouble"]]
+    by_tokens = sorted(everyone, key=lambda i: -per_session[i]["out_tokens"])
+    ranked, seen_i = [], set()
+    for pair in zip(by_trouble + [None] * len(everyone), by_tokens):  # one from each list in turn
+        for i in pair:
+            if i is not None and i not in seen_i: seen_i.add(i); ranked.append(i)
+    lo, hi = 1, len(ranked)  # the longest ranked prefix that fits. The top session is mined even when it alone is over the cap.
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(pack(ranked[:mid])) <= args.max_digests: lo = mid
+        else: hi = mid - 1
+    mined = ranked[:lo]
+MINED = set(mined)
+for old_digest in OUT.glob("digest-[0-9]*.md"): old_digest.unlink()  # a smaller rerun must not leave files for miners to read
+digest_files, digest_of = pack(MINED), {}
+for n, items in enumerate(digest_files, 1):
+    (OUT / f"digest-{n:02d}.md").write_text("".join(piece for _, piece in items))
+    for i, _ in items: digest_of.setdefault(sessions[i]["id"], n)
+idx = len(digest_files)
 
 # episodes: windows around failures, grouped by the skill active at the time
 def benign(tu):
@@ -474,9 +535,8 @@ def benign(tu):
         all(x in TRIVIAL_SHAPES for x in bash_shapes(tu["inp"].get("command") or ""))
 
 
-episodes, benign_skipped = collections.defaultdict(list), 0
-for s in sessions:
-    lines = render(s)
+found, benign_skipped = [], 0  # (owner, signature key or None, session id, window)
+for s, lines in zip(sessions, RENDERED):
     benign_args = {f"  TOOL! Bash: {t['arg'][:90]}" for t in s["tools"].values() if t["err"] and benign(t)}
     for i, l in enumerate(lines):
         if l in benign_args or any(l.startswith(b) for b in benign_args if len(b) > 20 and l.startswith("  TOOL! Bash")):
@@ -486,10 +546,33 @@ for s in sessions:
             for x in reversed(lines[:i]):  # nearest turn marker above; a user line first means no skill owned it
                 if x.startswith("  SKILL-TURN"): owner = x.split()[-1]; break
                 if x.startswith(("  USER", "  INTERRUPT")): break
-            episodes[owner or "(no skill)"].append((s["id"], "\n".join(lines[max(0, i - 5):i + 3])))
+            key = None
+            if l.startswith("  TOOL!"):
+                # same grouping as the error table in stats.md: tool (Bash by command family) plus the masked error line
+                name, _, arg = l[len("  TOOL! "):].partition(": ")
+                if name == "Bash":
+                    sh = [x for x in bash_shapes(arg) if x not in TRIVIAL_SHAPES]
+                    name = f"Bash[{sh[0] if sh else 'shell'}]"
+                key = (owner, name, lines[i + 1] if i + 1 < len(lines) and lines[i + 1].startswith("    ERR:") else "")
+            found.append((owner, key, s["id"], "\n".join(lines[max(0, i - 5):i + 3])))
+# --sample-episodes K: K sessions per signature, and no one-session error unless a skill owned the turn.
+# Steers and interrupts have no key and always stay.
+K = args.sample_episodes
+key_sessions = collections.defaultdict(set)
+for owner, key, sid, _ in found:
+    if key: key_sessions[key].add(sid)
+episodes, sampled_out, kept_in = collections.defaultdict(list), 0, collections.defaultdict(set)
+for owner, key, sid, window in found:
+    if K and key:
+        once = owner is None and len(key_sessions[key]) < 2
+        if once or sid in kept_in[key] or len(kept_in[key]) >= K: sampled_out += 1; continue
+        kept_in[key].add(sid)
+    episodes[owner or "(no skill)"].append((sid, window))
 for old_ep in OUT.glob("episodes*.md"): old_ep.unlink()
 ep_idx, ep_buf = 0, (f"# Failure episodes (±5 lines around each error, interrupt, or steer candidate), grouped by active skill\n"
-                     f"{benign_skipped} benign errors skipped (read-only shell commands exiting non-zero with no message).\n")
+                     f"{benign_skipped} benign errors skipped (read-only shell commands exiting non-zero with no message).\n"
+                     + (f"{sampled_out} more left out (--sample-episodes {K}): at most {K} sessions per skill, tool and error signature, "
+                        f"and no error seen in one session only unless a skill owned the turn. stats.md counts every one.\n" if K else ""))
 for owner, eps in sorted(episodes.items(), key=lambda kv: -len(kv[1])):
     header = f"\n## {owner}: {len(eps)} episodes in {len({e[0] for e in eps})} sessions\n"
     ep_buf += header
@@ -526,8 +609,15 @@ for n, g in ngrams:  # drop 3-grams contained in an equally common 4-gram
 err_lines = [f"{len(ss):3d} sessions  {tool}: {sig}  [{sess_list(ss, 4)}]" for (tool, sig), ss in
              sorted(agg["err_sig"].items(), key=lambda kv: -len(kv[1])) if len(ss) >= 1][:30]
 big_results.sort(reverse=True)
+coverage = (f"Digests cover all {len(sessions)} sessions." if len(MINED) == len(sessions) else
+            f"Digests cover {len(MINED)} of {len(sessions)} sessions (--max-digests {args.max_digests}: the ones with the most tool errors, "
+            f"steers and interrupts, and the most output tokens).")
+coverage += (f" Episodes are a sample of every session's failures (--sample-episodes {K}: {sampled_out} left out)."
+             if K else " Episodes cover every session.")
+coverage += f" Every number below counts all {len(sessions)} sessions."
 stats = f"""# Session audit signals: {len(sessions)} sessions, {first} to {last}
 All numbers below are computed, not estimated. Miners must not recount them.
+{coverage}
 
 ## Schema canary
 Claude Code versions: {dict(versions.most_common(4))}
@@ -601,11 +691,14 @@ Installed but unused in window: {', '.join(unused) or 'none'}
 (OUT / "stats.md").write_text(stats)
 signals = dict(window=dict(since=SINCE or first, until=args.until or last, first=first, last=last), metrics=dict(metrics), rates=rates,
                schema={k: (dict(v) if isinstance(v, C) else v) for k, v in schema.items()},
-               sessions={p["id"]: dict(p, digest=digest_of[p["id"]]) for p in per_session},
+               sampling=dict(max_digests=args.max_digests, mined=len(MINED), of=len(sessions),
+                             sample_episodes=K, episodes_left_out=sampled_out),
+               sessions={p["id"]: dict(p, digest=digest_of.get(p["id"]) if i in MINED else None, mined=i in MINED)
+                         for i, p in enumerate(per_session)},
                skills={n: dict(sessions=sorted(st["sessions"]), runs=st["runs"], api_calls=st["api_calls"], tokens=dict(st["tokens"]),
                                tool_calls=st["tool_calls"], errors=st["errors"], steer_after=st["steer_after"],
                                interrupt_after=st["interrupt_after"]) for n, st in skill.items()},
                hygiene=hygiene, unused_skills=unused_all)
 (OUT / "signals.json").write_text(json.dumps(signals, indent=1, default=list))
-print(f"sessions={len(sessions)} digests={idx} episodes={ep_idx} tool_calls={metrics['tool_calls']} errors={metrics['tool_errors']} "
+print(f"sessions={len(sessions)} mined={len(MINED)} digests={idx} episodes={ep_idx} tool_calls={metrics['tool_calls']} errors={metrics['tool_errors']} "
       f"steer?={len(steers)} interrupts={len(interrupts)} drift={'YES' if drift else 'no'} out={OUT}")

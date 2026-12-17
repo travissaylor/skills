@@ -13,6 +13,7 @@ The audit runs from any agent that has a shell and can start subagents. Its main
 
 - **Scripts count, models judge.** Models score under 50% on aggregation at 128K (Oolong, 2025) and 14% on locating the failing step in a trace (Who&When, 2025). So `mine-transcripts.py` computes every number and flags every candidate event. Miners only classify, explain, and propose.
 - **Small chunks, one per agent.** Recall drops well before 32K tokens (RULER, NoLiMa). Digests are ~23K tokens and each miner reads one.
+- **Sample what miners read, never what scripts count.** A month on a busy machine is close to 900 sessions. Unsampled, that was 246 digests and 38 episode files in December 2026, one miner each. The distiller's two sampling flags cut that to 20 and 9, and every number in `stats.md` still counts every session.
 - **Quotes or it didn't happen.** Unverified findings from LLMs run ~25% false positives even after filtering (BitsAI-CR), and an adversarial check removes most of the rest (Refute-or-Promote). `verify-findings.py` drops any finding whose quote isn't in the transcript. You then try to refute each survivor on the live machine.
 
 ## Checklist
@@ -50,8 +51,15 @@ Run these. Don't read the scripts.
 
 ```bash
 python3 $SA/scripts/test_mine_transcripts.py          # must print only PASS lines
-python3 $SA/scripts/mine-transcripts.py $OUT --since <last_run> --data $DATA
+python3 $SA/scripts/mine-transcripts.py $OUT --since <last_run> --data $DATA --max-digests 20 --sample-episodes 3
 ```
+
+The two sampling flags hold the fan-out near 30 miners however long the window is:
+
+- `--max-digests 20` writes digests for the sessions with the most tool errors, steers, interrupts, and output tokens, until 20 files are full.
+- `--sample-episodes 3` keeps each failure signature from at most 3 sessions and drops an error seen in one session only, unless a skill owned the turn. Steers and interrupts always stay.
+
+Line 3 of `stats.md` says how many sessions the digests cover. Drop a flag only when the user asks for a full read, and tell them the miner count first.
 
 When this machine has Codex rollouts under `~/.codex/sessions` or Antigravity conversations under `~/.gemini/antigravity-cli`, distill them into the same directory:
 
@@ -62,7 +70,7 @@ python3 $SA/scripts/mine-agy.py $OUT --since <last_run>
 
 They write `codex-stats.md` and `agy-stats.md` with their own digests. Read those two files as well when they exist.
 
-Read `$OUT/stats.md` in full (6K tokens for a week, 12K for a month). It holds the schema canary, the per-session rates, the fix check, and these tables:
+Read `$OUT/stats.md` in full. A busy month runs to 50KB, so read it in two parts when one read is cut short. It holds the schema canary, the per-session rates, the fix check, and these tables:
 - tokens by model
 - skill health
 - error signatures
@@ -114,12 +122,12 @@ Follow `$SA/references/report-template.md`. Rank by sessions affected. Every "do
 
 ## 6. Walk the tiers
 
-Present "Did the last fixes hold" and "Do today" first, then stop. The user answers item by item. Do the ones they pick and verify each one by running the thing, not by rereading the diff. Then move on to skills that misfired, token sinks, tooling, and skill candidates. Most of the later tiers get shelved, and that's expected.
+Present "Did the last fixes hold" and "Do today" first, then stop. For each `PENDING` fix, ask whether it shipped, is still wanted, or should be dropped. The user answers item by item. Do the ones they pick and verify each one by running the thing, not by rereading the diff. Then move on to skills that misfired, token sinks, tooling, and skill candidates. Most of the later tiers get shelved, and that's expected.
 
 ## 7. Close out
 
 1. `cp $OUT/signals.json $DATA/ledger/<today>.json`. The next run diffs against this file.
-2. For each fix shipped today that a metric can observe, append `{id, shipped, metric, baseline, better, where}` to `$DATA/fixes.json`. Take `baseline` from this run's `rates`. If no metric can see the fix, add a matcher to `$DATA/metrics.json`: `{name, tool, family?, input?, error?, main_only?}`, where each field is a substring match. Only a metric no matcher can express needs a code change, plus a test assertion. Otherwise the next audit can't tell whether the fix held.
+2. For each fix the user accepted that a metric can observe, append `{id, accepted, shipped, metric, baseline, better, where}` to `$DATA/fixes.json`, whether or not it shipped today. `accepted` is today. `shipped` is the ship date, or `null` when the fix went to another thread or waits for later. The next run prints a `null` one as `PENDING` until someone sets the date, so a handed-off fix can't drop out of sight. Set `shipped` on each `PENDING` entry the user says has landed, and delete the ones they drop. Take `baseline` from this run's `rates`. If no metric can see the fix, add a matcher to `$DATA/metrics.json`: `{name, tool, family?, input?, error?, main_only?}`, where each field is a substring match. Only a metric no matcher can express needs a code change, plus a test assertion. Otherwise the next audit can't tell whether the fix held.
 3. Update `$DATA/state.json` with `last_run`, `sessions_covered`, `miner_tokens`, and `report_dir` if the user keeps reports elsewhere.
 4. Rewrite the follow-ups note with what was done and what was shelved, ranked. In Claude Code the note is the memory `project_session_audit_followups.md`, in the most-used project's memory dir, created on the first run, and its `MEMORY.md` line needs the same update. In an agent with no memory directory the note is `$DATA/followups.md`.
 
@@ -127,6 +135,7 @@ Present "Did the last fixes hold" and "Do today" first, then stop. The user answ
 
 - **`steer?` is about 50% precise.** Users redirect in plain words ("I don't like…", "instead of…"), and just as often those words add scope. Never count steers without a Role A verdict.
 - **Skill tokens are an upper bound.** A skill owns every turn from its load to the next user message. A `principle-*` or `prose` skill loaded mid-turn gets charged for the whole turn.
+- **A sampled run reads the loud sessions.** A pattern that lives only in short, quiet sessions reaches the report through the `stats.md` tables alone. To read those sessions, narrow the run with `--project` or raise `--max-digests`.
 - **`cost_state_usd` is a lower bound.** Only some sessions write `cost-state`. Compare runs with the token table and the per-session rates.
 - **Propose skills that own a workflow or an artifact type.** A skill whose whole content is wording or register rarely earns its context cost.
 - **Memory trims split the file, never delete it.** Split into a current-state file plus a `*_history.md` with `archived:` in its frontmatter.
@@ -137,7 +146,7 @@ Present "Did the last fixes hold" and "Do today" first, then stop. The user answ
 
 | File | Use |
 |---|---|
-| `scripts/mine-transcripts.py` | Execute. Writes `stats.md`, `signals.json`, `digest-NN.md`, and `episodes-NN.md`. `--help` for flags. |
+| `scripts/mine-transcripts.py` | Execute. Writes `stats.md`, `signals.json`, `digest-NN.md`, and `episodes-NN.md`. `--max-digests` and `--sample-episodes` limit what the miners read. `--help` for flags. |
 | `scripts/mine-codex.py` | Execute when Codex CLI rollouts exist. Writes `codex-stats.md`, `codex-signals.json`, and `digest-codex-NN.md`. |
 | `scripts/mine-agy.py` | Execute when Antigravity CLI conversations exist. Writes `agy-stats.md`, `agy-signals.json`, and `digest-agy-NN.md`. |
 | `scripts/verify-findings.py` | Execute after the miners. Exits 1 if any finding is unsupported. |

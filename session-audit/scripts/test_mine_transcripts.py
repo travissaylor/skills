@@ -58,6 +58,8 @@ sess = [
     rec("brand-new-type", 10),
     # 2.1.32x request-logging records: known, so no drift
     *[rec(t, 10) for t in ("session-owner", "api-request", "api-request-shape", "api-request-blob", "tools-used")],
+    # 2.1.4xx request-routing and data-flow records: known as well
+    *[rec(t, 10) for t in ("api-request-route", "call-started", "data-flow-records", "data-flow-incomplete", "derived-from")],
 ]
 (proj / "aaaaaaaa-0000-0000-0000-000000000000.jsonl").write_text("\n".join(json.dumps(r) for r in sess))
 sub_dir = proj / "aaaaaaaa-0000-0000-0000-000000000000" / "subagents"; sub_dir.mkdir(parents=True)
@@ -90,7 +92,10 @@ data = tmp / "data"; data.mkdir()
     dict(name="ab_var_split", tool="Bash", error="command not found: agent-browser --session"),
     dict(name="main_transcript_fetches", tool="notion-fetch", input='"include_transcript": true', main_only=True),
 ]))
-(data / "fixes.json").write_text(json.dumps([dict(id="late-fix", shipped="2026-09-25", metric="tool_errors", baseline=99, better="lower")]))
+(data / "fixes.json").write_text(json.dumps([
+    dict(id="late-fix", shipped="2026-09-25", metric="tool_errors", baseline=99, better="lower"),
+    # accepted at an earlier close-out and never shipped: once this entry crashed the fix check
+    dict(id="pending-fix", shipped=None, accepted="2026-09-10", metric="interrupts", baseline=2, better="lower")]))
 r = subprocess.run([sys.executable, HERE / "mine-transcripts.py", out, "--root", tmp / "projects", "--since", "2026-09-15", "--data", data],
                    capture_output=True, text=True)
 assert r.returncode == 0, r.stderr
@@ -98,6 +103,9 @@ sig = json.loads((out / "signals.json").read_text()); m = sig["metrics"]; stats 
 digest = (out / "digest-01.md").read_text()
 checks = {
     "fix shipped mid-window is flagged unmeasured": "FIX late-fix" in stats and "UNMEASURED" in stats,
+    "fix with no ship date is reported as pending": "FIX pending-fix: PENDING since 2026-09-10" in stats,
+    "unsampled run mines every session": sig["sampling"] == dict(max_digests=None, mined=1, of=1, sample_episodes=None, episodes_left_out=0)
+        and sig["sessions"]["aaaaaaaa"]["mined"] and "Digests cover all 1 sessions. Episodes cover every session." in stats,
     "one session in window": m["sessions"] == 1,
     "out-of-window psql not counted": m.get("raw_psql", 0) == 0,
     "usage deduped by message.id (4 main-thread responses, not 6 lines)": sig["sessions"]["aaaaaaaa"]["tokens"]["output_tokens"] == 400,
@@ -134,6 +142,55 @@ checks = {
 (out / "findings" / "t.md").write_text("### real\n> aaaaaaaa | Error: no such column: Date\n### fake\n> aaaaaaaa | this line was never in any transcript\n### sloppy\n> aaaaaaaa | Error: no such column: Date\n> aaaaaaaa (stats.md) | anything\n")
 v = subprocess.run([sys.executable, HERE / "verify-findings.py", out], capture_output=True, text=True)
 checks["verifier keeps real, drops fake"] = v.returncode == 1 and "OK           1 verified sessions  [t] real" in v.stdout and "UNSUPPORTED" in v.stdout and "PARTIAL      1 verified sessions  [t] sloppy" in v.stdout
+
+
+# ---- sampling: five sessions, digests cut to 2KB so one session is larger than a digest file
+proj2 = tmp / "projects2" / "-Users-x-projects-demo"; proj2.mkdir(parents=True)
+def write(sid, records): (proj2 / f"{sid}-0000-0000-0000-000000000000.jsonl").write_text("\n".join(json.dumps(r) for r in records))
+write("cccccccc", [user(0, "quiet question"), asst(1, "c1", [dict(type="text", text="Quiet answer.")])])
+write("dddddddd", [user(2, "deploy the thing"),
+                   *[x for n in range(3) for x in (asst(3 + n, f"d{n}", [tool(f"dt{n}", "Bash", command=f"deployctl push --try {n}")]),
+                                                   result(3 + n, f"dt{n}", f"Exit code 1\nError: deploy target {n} refused the push", err=True))],
+                   user(7, "that's wrong, you missed the staging target")])
+big = rec("assistant", 9, message=dict(id="e1", model="claude-test", usage=dict(U, output_tokens=50_000), content=[dict(type="text", text="A long answer.")]))
+write("eeeeeeee", [user(8, "write the long report"), big])
+def bash_err(ts, tid, cmd, msg, skill=None):
+    return [asst(ts, "m" + tid, [tool(tid, "Bash", command=cmd)], skill=skill), result(ts, tid, f"Exit code 1\nError: {msg}", err=True)]
+write("gggggggg", [user(52, "deploy again"),
+                   *bash_err(53, "g1", "deployctl push --try 9", "deploy target 9 refused the push"),  # the signature dddddddd hit
+                   *bash_err(54, "g2", "quotactl check", "disk quota exceeded"),                       # one session, no skill
+                   *bash_err(55, "g3", "kubectl apply -f x.yaml", "forbidden by policy", skill="deployer")])  # one session, a skill's turn
+write("ffffffff", [user(10, "walk every module"), *[asst(11 + n, f"f{n}", [dict(type="text", text=f"Module {n:02d} reviewed: " + "detail " * 18)]) for n in range(40)]])
+out2 = tmp / "out2"
+def distill(*flags):
+    r = subprocess.run([sys.executable, HERE / "mine-transcripts.py", out2, "--root", tmp / "projects2", "--since", "2026-09-15", "--chunk-kb", "2", *flags],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads((out2 / "signals.json").read_text()), (out2 / "stats.md").read_text(), sorted(out2.glob("digest-[0-9]*.md"))
+sig2, stats2, files2 = distill()
+(out2 / "findings").mkdir()
+(out2 / "findings" / "t.md").write_text("### tail\n> ffffffff | Module 39 reviewed: detail detail detail\n")
+v2 = subprocess.run([sys.executable, HERE / "verify-findings.py", out2], capture_output=True, text=True)
+checks["a session larger than one digest is cut to fit"] = len(files2) >= 4 and all(len(f.read_text()) <= 2000 for f in files2) \
+    and any("## SESSION ffffffff (cont.)" in f.read_text() for f in files2)
+checks["verifier reads a quote from a continued block"] = v2.returncode == 0 and "OK" in v2.stdout
+sig3, stats3, files3 = distill("--max-digests", "1")
+S3 = sig3["sessions"]
+checks["cap holds and stale digests are removed"] = len(files3) == 1 and len(files2) > 1
+checks["cap keeps the troubled session, drops the quiet one"] = S3["dddddddd"]["mined"] and S3["dddddddd"]["digest"] == 1 \
+    and not S3["cccccccc"]["mined"] and S3["cccccccc"]["digest"] is None and "SESSION cccccccc" not in files3[0].read_text()
+checks["capped run still counts every session"] = sig3["metrics"] == sig2["metrics"] and sig3["metrics"]["sessions"] == 5 \
+    and sig3["sampling"]["of"] == 5 and 1 <= sig3["sampling"]["mined"] < 5 and f"Digests cover {sig3['sampling']['mined']} of 5 sessions" in stats3
+ep3 = "".join(f.read_text() for f in sorted(out2.glob("episodes-*.md")))
+checks["a digest cap leaves the episodes whole"] = S3["dddddddd"]["trouble"] == 8 and sig3["sampling"]["episodes_left_out"] == 0 \
+    and "## (no skill): 6 episodes in 2 sessions" in ep3 and "### gggggggg" in ep3
+sig4, stats4, _ = distill("--sample-episodes", "2")
+ep4 = "".join(f.read_text() for f in sorted(out2.glob("episodes-*.md")))
+# kept: one refused push from each session and the steer. Left out: the two repeats in dddddddd and the one-session quota error.
+checks["episode sample keeps one per session per signature"] = sig4["sampling"]["episodes_left_out"] == 3 \
+    and "## (no skill): 3 episodes in 2 sessions" in ep4 and "3 more left out (--sample-episodes 2)" in ep4 and "3 left out" in stats4
+checks["episode sample keeps steers and one-off errors in a skill's turn"] = "USER[steer?]" in ep4 and "## deployer: 1 episodes in 1 sessions" in ep4 \
+    and ep4.split("## deployer")[0].count("### gggggggg") == 1 and sig4["metrics"] == sig2["metrics"]
 
 bad = [k for k, ok in checks.items() if not ok]
 for k, ok in checks.items(): print(("PASS " if ok else "FAIL ") + k)

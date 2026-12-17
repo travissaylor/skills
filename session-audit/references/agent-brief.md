@@ -6,7 +6,7 @@ You are one miner in a session audit of the user's agent session history: Claude
 
 - `stats.md`: computed aggregates. **Every count you need is already in it.** Cite its numbers. Never count lines yourself, because counting over long text is where models go wrong.
 - `digest-NN.md`: one block per session, chronological. Line types:
-  - `## SESSION <id8> project=… api_calls=… cost_state=$… errors=…` opens a session.
+  - `## SESSION <id8> project=… api_calls=… cost_state=$… errors=…` opens a session. `## SESSION <id8> (cont.)` continues one that was too long for a single file. Its start may be in the previous digest, which another miner reads.
   - `USER[ts]:` is what the user typed. `USER[steer?]` means a regex matched redirect wording (about half are real redirects). `CONTEXT[ts]:` is user-role text the user didn't type (a context-compaction summary, a delegated-task result, or a context handoff). Never count it as a steer or a request.
   - `USER SLASH /x` is a slash command. `INTERRUPT` means the user stopped the turn.
   - `SKILL-TURN <name>` means the following assistant turns ran under that skill.
@@ -14,6 +14,7 @@ You are one miner in a session audit of the user's agent session history: Claude
   - `SUBAGENT <id> type= model= … errors=` is a spawned agent collapsed to a histogram.
   - `LARGE_TOOL_RESULTS:` lists results over 15k chars.
 - `episodes.md`: ±5 lines around every error, interrupt, and steer candidate, grouped by the skill that was active.
+- Digests and episodes can be a sample. Line 3 of `stats.md` and the first lines of the episodes file say what was left out. A sample changes nothing about counting: every count still comes from `stats.md`.
 
 ## Role A: failure classifier (reads `episodes.md` + `stats.md`)
 
