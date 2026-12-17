@@ -18,7 +18,8 @@ ap.add_argument("--project", help="substring filter on the project dir name")
 ap.add_argument("--chunk-kb", type=int, default=45, help="digest/episode chunk size (default 45KB ≈ 22k tokens at ~2 bytes/token; Read caps at 25k)")
 ap.add_argument("--max-digests", type=int, metavar="N",
                 help="write at most N digest files, so at most N digest miners. Sessions are picked by trouble (tool errors, "
-                     "steers, interrupts) and by output tokens, in turn, and only the picked ones get a digest. "
+                     "steers, interrupts) and by output tokens, in turn, and only the picked ones get a digest. The top session is "
+                     "written whole even when it alone is longer than N files. "
                      "stats.md, signals.json and the episodes still cover every session (default: no cap)")
 ap.add_argument("--sample-episodes", type=int, metavar="K",
                 help="keep at most K failure episodes per skill, tool and error signature, each from a different session, and "

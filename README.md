@@ -8,7 +8,7 @@ Agent skills for Claude Code, Codex and Antigravity, and the Python tooling that
 
 - **[Skill linter](tools/README.md)** (`tools/skill_lint/`) checks every skill for structural defects such as broken links, unresolved paths and frontmatter that disagrees with its directory, for portability defects that would tie a skill to one agent, and for prose defects such as em dashes, filler and inflated vocabulary. `tools/lint_prose.py` runs the same prose checks on any draft. It has 37 finding codes, 79 linter tests, a pre-commit hook, and a count-based baseline so the gate fires only on new findings. It uses the Python standard library only and makes no model calls.
 
-- **[CI](.github/workflows/lint.yml)** runs on every push and pull request, in three jobs. On Ubuntu it compiles `tools/`, runs `make test`, runs the linter against the baseline, and validates every skill against the Agent Skills specification with the specification's own reference library. `make test` is 134 unit tests followed by the session-audit fixture test. The unit tests are the linter suite plus contract tests for the prose command, the `babysit-pr` watcher, the skill installer, and the agent loader check, all run against stand-in CLIs and temporary directories. A second Ubuntu job installs pinned Claude Code and Codex CLIs and has each one load every skill, with no login and no model call. On macOS it runs the 4 installer tests again under the system Bash, because that script must work on the Bash 3.2 that ships with macOS.
+- **[CI](.github/workflows/lint.yml)** runs on every push and pull request, in three jobs. On Ubuntu it compiles `tools/`, runs `make test`, runs the linter against the baseline, and validates every skill against the Agent Skills specification with the specification's own reference library. `make test` is 135 unit tests followed by the session-audit fixture test. The unit tests are the linter suite plus contract tests for the prose command, the `babysit-pr` watcher, the skill installer, and the agent loader check, all run against stand-in CLIs and temporary directories. A second Ubuntu job installs pinned Claude Code and Codex CLIs and has each one load every skill, with no login and no model call. On macOS it runs the 5 installer tests again under the system Bash, because that script must work on the Bash 3.2 that ships with macOS.
 
 ## One skill, three agents
 
@@ -114,7 +114,7 @@ Hard rules such as "no em dashes" are checked by a script and not by a skill. Fr
 
 ## Installing from a clone
 
-`make install` symlinks every skill in this repo into `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills`, and `~/.gemini/config/skills`, so Claude Code, Codex, and Antigravity each load the same versioned copy. Anything already at a target path is moved to `~/.skills-backup/<timestamp>/`, never deleted. Run it on each machine after cloning or pulling a skill that was added since.
+`make install` symlinks every skill in this repo into `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills`, and `~/.gemini/config/skills`, so Claude Code, Codex, and Antigravity each load the same versioned copy. Anything already at a target path is moved to `~/.skills-backup/<timestamp>/`, never deleted. A link into this repo whose skill was retired is removed. Run it on each machine after cloning, and after pulling a change that adds or retires a skill.
 
 ## Running the skill linter
 

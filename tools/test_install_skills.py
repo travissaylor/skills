@@ -93,6 +93,21 @@ class InstallSkillsTest(unittest.TestCase):
         self.assertEqual(actions, {"ok"}, result.stdout)
         self.assertFalse((self.home / ".skills-backup").exists())
 
+    def test_link_to_a_retired_skill_is_removed(self):
+        target = self.home / ".claude" / "skills"
+        target.mkdir(parents=True)
+        retired = target / "retired-skill"
+        retired.symlink_to(REPO / "retired-skill")
+        foreign = target / "someone-elses"
+        foreign.symlink_to(self.home / "gone")
+        self.assertIn("would: rm", self.install("--dry-run").stdout)
+        self.assertTrue(retired.is_symlink(), "--dry-run must not remove anything")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("remove  retired-skill", result.stdout)
+        self.assertFalse(retired.is_symlink())
+        self.assertTrue(foreign.is_symlink(), "a dangling link that points outside this repo is not ours to remove")
+
     def test_stale_copy_is_moved_aside_not_deleted(self):
         name = self.skills[0]
         stale = self.home / ".gemini" / "config" / "skills" / name
